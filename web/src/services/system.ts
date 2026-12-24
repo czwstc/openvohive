@@ -125,6 +125,60 @@ export type TestEmailResponse = {
   message: string
 }
 
+export type VoiceGatewaySIP = {
+  listen: string
+  transport: string
+  realm: string
+  external_ip: string
+}
+
+export type VoiceGatewayMedia = {
+  rtp_port_min: number
+  rtp_port_max: number
+  codecs: string[]
+}
+
+export type VoiceGatewayUser = {
+  username: string
+  password: string
+  display_name: string
+  device_id: string
+}
+
+export type VoiceGatewayRegistration = {
+  username: string
+  device_id: string
+  display_name: string
+  contact_uri: string
+  transport: string
+  user_agent: string
+  expires_at: string
+}
+
+export type VoiceGatewayDevice = {
+  id: string
+  name: string
+  audio_device: string
+  online: boolean
+}
+
+export type VoiceGatewaySettingsResponse = {
+  enabled: boolean
+  running: boolean
+  sip: VoiceGatewaySIP
+  media: VoiceGatewayMedia
+  users: VoiceGatewayUser[]
+  registrations: VoiceGatewayRegistration[]
+  devices: VoiceGatewayDevice[]
+}
+
+export type SaveVoiceGatewayPayload = {
+  enabled: boolean
+  sip: VoiceGatewaySIP
+  media: VoiceGatewayMedia
+  users: VoiceGatewayUser[]
+}
+
 export const systemService = {
   getInfo() {
     return callService(async () => {
@@ -163,6 +217,21 @@ export const systemService = {
     return callService(async () => {
       const res = await api.post<TestEmailResponse>('/settings/notifications/email/test', payload)
       return res.data
+    })
+  },
+  getVoiceGateway() {
+    return callService(async () => {
+      const res = await api.get('/settings/voice-gateway')
+      return res.data as VoiceGatewaySettingsResponse
+    })
+  },
+  saveVoiceGateway(payload: SaveVoiceGatewayPayload) {
+    return callService(async () => {
+      const res = await api.put<SaveNotificationsResponse>('/settings/voice-gateway', payload)
+      return {
+        applied: res.data?.applied,
+        warning: res.data?.warning
+      }
     })
   }
 }

@@ -1,5 +1,41 @@
 package device
 
+import (
+	"github.com/openvohive/openvohive/internal/sipgw"
+)
+
+// SetSIPRegistrar 设置或热替换 SIP Registrar 用于 CS 通话桥接。
+func (p *Pool) SetSIPRegistrar(r *sipgw.Registrar) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.sipRegistrar = r
+	for _, w := range p.workers {
+		if w == nil {
+			continue
+		}
+		if w.CSCallMgr != nil {
+			w.CSCallMgr.Stop()
+			w.CSCallMgr = nil
+		}
+		if r != nil && w.Config.AudioDevice != "" {
+			w.CSCallMgr = newCSCallManagerForWorker(w, r)
+		}
+	}
+	p.mu.Unlock()
+}
+
+// GetSIPRegistrar 获取当前绑定的 SIP Registrar 实例。
+func (p *Pool) GetSIPRegistrar() *sipgw.Registrar {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.sipRegistrar
+}
+
 // SMSOutcome DTO。
 type SMSOutcome struct {
 	MessageID     string

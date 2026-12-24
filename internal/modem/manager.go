@@ -879,11 +879,12 @@ func (m *Manager) initModem() {
 
 	// 2. 初始化命令序列
 	initCmds := []string{
-		"ATE0",              // 关闭回显
-		"AT+CMGF=0",         // PDU 模式
-		"AT+CNMI=2,1,0,0,0", // 新短信上报 +CMTI
-		"AT+CLIP=1",         // 启用来电号码显示 (+CLIP URC)
-		"AT+QPCMV=1,2",      // 开启 UAC 语音模式 (PCM → ALSA 桥接必须)
+		"ATE0",                        // 关闭回显
+		`AT+QURCCFG="urcport","usbat"`, // 确保 URC (+CMTI/RING/+CLIP) 输出到 USB AT 口
+		"AT+CMGF=0",                   // PDU 模式
+		"AT+CNMI=2,1,0,0,0",           // 新短信上报 +CMTI
+		"AT+CLIP=1",                   // 启用来电号码显示 (+CLIP URC)
+		"AT+QPCMV=1,2",                // 开启 UAC 语音模式 (PCM → ALSA 桥接必须)
 	}
 
 	for _, cmd := range initCmds {

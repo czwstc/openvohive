@@ -6,8 +6,12 @@ import {
   type NotificationsSettingsResponse,
   type SaveNotificationsPayload,
   type SaveNotificationsResponse,
+  type SaveVoiceGatewayPayload,
   type SystemInfo,
   type TestWebhookResponse,
+  type VoiceGatewayDevice,
+  type VoiceGatewayRegistration,
+  type VoiceGatewayUser,
   type WebhookSettings,
   type TestEmailResponse
 } from '../services/system'
@@ -117,6 +121,33 @@ export const useSettingsStore = defineStore('settings', () => {
   const testingWebhook = ref(false)
   const testingEmail = ref(false)
   const changingPassword = ref(false)
+
+  const voiceGatewayForm = ref<{
+    enabled: boolean
+    listen: string
+    transport: string
+    realm: string
+    external_ip: string
+    rtp_port_min: number
+    rtp_port_max: number
+    codecs: string[]
+    users: VoiceGatewayUser[]
+  }>({
+    enabled: false,
+    listen: '0.0.0.0:5060',
+    transport: 'udp',
+    realm: 'vohive.local',
+    external_ip: '',
+    rtp_port_min: 10000,
+    rtp_port_max: 20000,
+    codecs: ['PCMU/8000', 'PCMA/8000'],
+    users: []
+  })
+  const voiceGatewayRunning = ref(false)
+  const voiceGatewayRegistrations = ref<VoiceGatewayRegistration[]>([])
+  const voiceGatewayDevices = ref<VoiceGatewayDevice[]>([])
+  const loadingVoiceGateway = ref(false)
+  const savingVoiceGateway = ref(false)
 
   const error = ref<AppError | null>(null)
 
@@ -282,6 +313,69 @@ export const useSettingsStore = defineStore('settings', () => {
     return changePassword(passwordForm.value)
   }
 
+  async function fetchVoiceGateway() {
+    loadingVoiceGateway.value = true
+    const result = await systemService.getVoiceGateway()
+    if (result.ok) {
+      const data = result.data
+      voiceGatewayRunning.value = !!data.running
+      voiceGatewayRegistrations.value = data.registrations || []
+      voiceGatewayDevices.value = data.devices || []
+      voiceGatewayForm.value = {
+        enabled: !!data.enabled,
+        listen: data.sip?.listen || '0.0.0.0:5060',
+        transport: data.sip?.transport || 'udp',
+        realm: data.sip?.realm || 'vohive.local',
+        external_ip: data.sip?.external_ip || '',
+        rtp_port_min: Number(data.media?.rtp_port_min) || 10000,
+        rtp_port_max: Number(data.media?.rtp_port_max) || 20000,
+        codecs: Array.isArray(data.media?.codecs) && data.media.codecs.length > 0
+          ? [...data.media.codecs]
+          : ['PCMU/8000', 'PCMA/8000'],
+        users: (data.users || []).map((u) => ({
+          username: u.username || '',
+          password: u.password || '',
+          display_name: u.display_name || '',
+          device_id: u.device_id || ''
+        }))
+      }
+    } else {
+      error.value = result.error
+    }
+    loadingVoiceGateway.value = false
+    return result
+  }
+
+  async function saveVoiceGatewayFromForm() {
+    savingVoiceGateway.value = true
+    const payload: SaveVoiceGatewayPayload = {
+      enabled: !!voiceGatewayForm.value.enabled,
+      sip: {
+        listen: String(voiceGatewayForm.value.listen || '').trim(),
+        transport: String(voiceGatewayForm.value.transport || 'udp').trim(),
+        realm: String(voiceGatewayForm.value.realm || 'vohive.local').trim(),
+        external_ip: String(voiceGatewayForm.value.external_ip || '').trim()
+      },
+      media: {
+        rtp_port_min: Number(voiceGatewayForm.value.rtp_port_min) || 10000,
+        rtp_port_max: Number(voiceGatewayForm.value.rtp_port_max) || 20000,
+        codecs: (voiceGatewayForm.value.codecs || []).map((c) => String(c || '').trim()).filter(Boolean)
+      },
+      users: (voiceGatewayForm.value.users || []).map((u) => ({
+        username: String(u.username || '').trim(),
+        password: String(u.password || '').trim(),
+        display_name: String(u.display_name || '').trim(),
+        device_id: String(u.device_id || '').trim()
+      }))
+    }
+    const result = await systemService.saveVoiceGateway(payload)
+    if (!result.ok) {
+      error.value = result.error
+    }
+    savingVoiceGateway.value = false
+    return result
+  }
+
   function resetPasswordForm() {
     passwordForm.value = { ...DEFAULT_PASSWORD_FORM }
   }
@@ -293,9 +387,15 @@ export const useSettingsStore = defineStore('settings', () => {
     telegramForm,
     webhookSettings,
     emailForm,
+    voiceGatewayForm,
+    voiceGatewayRunning,
+    voiceGatewayRegistrations,
+    voiceGatewayDevices,
     loadingSystemInfo,
     loadingNotifications,
     savingNotifications,
+    loadingVoiceGateway,
+    savingVoiceGateway,
     testingWebhook,
     testingEmail,
     changingPassword,
@@ -304,6 +404,8 @@ export const useSettingsStore = defineStore('settings', () => {
     fetchNotifications,
     saveNotifications,
     saveNotificationsFromForms,
+    fetchVoiceGateway,
+    saveVoiceGatewayFromForm,
     testWebhookFromForm,
     testEmailFromForm,
     changePassword,

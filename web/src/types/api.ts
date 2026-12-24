@@ -383,3 +383,44 @@ export type CarrierWebsheetInfo = {
   url: string
   method: string
 }
+
+export type ProxyMode = 'socks5' | 'http'
+
+export type ProxyInstance = {
+  id: string
+  name: string
+  device_id: string
+  enabled: boolean
+  mode: ProxyMode
+  listen_addr: string
+  listen_port: number
+  auth_enabled: boolean
+  username: string
+  password?: string
+}
+
+export type ProxyDevice = {
+  id: string
+  name: string
+  interface: string
+}
+
+export type ProxyInstanceStatus = {
+  id: string
+  mode?: ProxyMode
+  running: boolean
+  started_at?: string
+  last_exit_at?: string
+  last_exit_ok?: boolean
+  last_error?: string
+  listen_addr?: string
+  listen_port?: number
+  interface?: string
+  auth_enabled?: boolean
+}
+
+export type ProxyOverviewResponse = {
+  instances: ProxyInstance[]
+  devices: ProxyDevice[]
+  status: ProxyInstanceStatus[] | null
+}

@@ -74,8 +74,63 @@ type Config struct {
 	Webhook      WebhookConfig      `mapstructure:"webhook"`
 	Email        EmailConfig        `mapstructure:"email"`
 	Web          WebConfig          `mapstructure:"web"`
+	Proxy        ProxyConfig        `mapstructure:"proxy"`
+	VoiceGateway VoiceGatewayConfig `mapstructure:"voice_gateway"`
 }
 
+// ProxyConfig 定义代理服务配置
+type ProxyConfig struct {
+	Instances []ProxyInstance `mapstructure:"instances"` // 代理实例列表
+}
+
+// ProxyInstance 定义一个代理实例配置
+type ProxyInstance struct {
+	ID          string `mapstructure:"id" json:"id"`                   // 实例唯一标识
+	Name        string `mapstructure:"name" json:"name"`               // 显示名称
+	DeviceID    string `mapstructure:"device_id" json:"device_id"`     // 绑定设备 ID（强制绑定对应网卡）
+	Enabled     bool   `mapstructure:"enabled" json:"enabled"`         // 是否启用
+	Mode        string `mapstructure:"mode" json:"mode"`               // 代理模式: socks5|http
+	ListenAddr  string `mapstructure:"listen_addr" json:"listen_addr"` // 监听地址
+	ListenPort  int    `mapstructure:"listen_port" json:"listen_port"` // 监听端口
+	AuthEnabled bool   `mapstructure:"auth_enabled" json:"auth_enabled"`
+	Username    string `mapstructure:"username" json:"username"`
+	Password    string `mapstructure:"password" json:"password"`
+}
+
+// 无需显式 enabled 字段，sip.listen 非空时自动启用。
+type VoiceGatewayConfig struct {
+	// SIP 服务配置
+	SIP struct {
+		Listen     string `mapstructure:"listen" json:"listen"`           // 监听地址，如 "0.0.0.0:5060"
+		Transport  string `mapstructure:"transport" json:"transport"`     // 传输协议: udp/tcp/tls
+		Realm      string `mapstructure:"realm" json:"realm"`             // SIP 认证域
+		ExternalIP string `mapstructure:"external_ip" json:"external_ip"` // 公网/局域网暴露 IP (可选)
+	} `mapstructure:"sip" json:"sip"`
+
+	// 用户配置
+	Users []VoiceGatewayUserConfig `mapstructure:"users" json:"users"`
+
+	// 媒体配置
+	Media struct {
+		RTPPortMin int      `mapstructure:"rtp_port_min" json:"rtp_port_min"`
+		RTPPortMax int      `mapstructure:"rtp_port_max" json:"rtp_port_max"`
+		Codecs     []string `mapstructure:"codecs" json:"codecs"`
+	} `mapstructure:"media" json:"media"`
+
+	// 推送配置 (Linphone APNs/FCM)
+	LinphonePush struct {
+		LinphoneUser     string `mapstructure:"linphone_user" json:"linphone_user"`
+		LinphonePassword string `mapstructure:"linphone_password" json:"linphone_password"`
+	} `mapstructure:"linphone_push" json:"linphone_push"`
+}
+
+// VoiceGatewayUserConfig 语音用户配置
+type VoiceGatewayUserConfig struct {
+	Username    string `mapstructure:"username" json:"username"`
+	Password    string `mapstructure:"password" json:"password"`
+	DisplayName string `mapstructure:"display_name" json:"display_name"`
+	DeviceID    string `mapstructure:"device_id" json:"device_id"` // 绑定的设备 ID
+}
 
 type WebConfig struct {
 	Username string `mapstructure:"username"`
@@ -196,8 +251,11 @@ func Load(path string) (*Config, error) {
 	viper.SetDefault("email.use_ssl", false)
 	viper.SetDefault("web.username", "admin")
 	viper.SetDefault("web.password", "admin")
+	viper.SetDefault("imscore.use_sipgo_udp", false)
 
 	// 官方默认推送秘钥与用户 (留空则不执行 Push)
+	viper.SetDefault("voice_gateway.linphone_push.linphone_user", "")
+	viper.SetDefault("voice_gateway.linphone_push.linphone_password", "")
 
 	// 环境变量覆盖支持 (例如 PROXY_DEVICES_0_APN)
 	viper.SetEnvPrefix("PROXY")

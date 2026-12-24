@@ -148,6 +148,7 @@ func discoverFallbackOne(usbPath string) (CompatibleModem, bool) {
 
 	vid := readHexFile16(filepath.Join(scanUSBPath, "idVendor"))
 	pid := readHexFile16(filepath.Join(scanUSBPath, "idProduct"))
+	audioDev, _ := findAudioDevice(scanUSBPath)
 	if capability, ok := detectQMIUSBCapability(scanUSBPath); ok {
 		atPorts := findATPortsInUSBPath(scanUSBPath)
 		atPort, imei := selectBestATPort(atPorts)
@@ -162,7 +163,7 @@ func discoverFallbackOne(usbPath string) (CompatibleModem, bool) {
 			DriverName:     capability.DriverName,
 			ATPorts:        atPorts,
 			ATPort:         atPort,
-			AudioDevice:    "",
+			AudioDevice:    audioDev,
 			Mode:           mode,
 			TransportType:  mode,
 			NetworkCapable: mode == "qmi" || mode == "mbim",
@@ -182,14 +183,14 @@ func discoverFallbackOne(usbPath string) (CompatibleModem, bool) {
 			DriverName:     capability.DriverName,
 			ATPorts:        atPorts,
 			ATPort:         atPort,
-			AudioDevice:    "",
+			AudioDevice:    audioDev,
 			Mode:           mode,
 			TransportType:  mode,
 			NetworkCapable: mode == "qmi" || mode == "mbim",
 		}, true
 	}
 
-	if vid != 0x2c7c && vid != 0x05c6 {
+	if vid != 0x2c7c && vid != 0x05c6 && vid != 0x2ca3 {
 		return CompatibleModem{}, false
 	}
 
@@ -213,7 +214,7 @@ func discoverFallbackOne(usbPath string) (CompatibleModem, bool) {
 		DriverName:     driver,
 		ATPorts:        atPorts,
 		ATPort:         atPort,
-		AudioDevice:    "",
+		AudioDevice:    audioDev,
 		Mode:           mode,
 		TransportType:  mode,
 		NetworkCapable: mode == "qmi" || mode == "mbim",

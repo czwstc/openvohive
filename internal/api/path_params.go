@@ -22,4 +22,8 @@ func deviceIDParam(c *gin.Context) string {
 	return firstPathParam(c, "device_id", "id")
 }
 
+func proxyInstanceIDParam(c *gin.Context) string {
+	return firstPathParam(c, "instance_id", "id")
+}
+
 

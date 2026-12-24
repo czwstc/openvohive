@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,12 +20,28 @@ import (
 	"github.com/openvohive/openvohive/internal/db"
 	"github.com/openvohive/openvohive/internal/device"
 	"github.com/openvohive/openvohive/internal/notify"
+	proxyserver "github.com/openvohive/openvohive/internal/proxy/server"
+	"github.com/openvohive/openvohive/internal/sipgw"
 
 	"github.com/openvohive/openvohive/pkg/logger"
 	"github.com/openvohive/openvohive/web"
-)
-func main() {
 
+	"github.com/emiago/sipgo/sip"
+)
+
+func main() {
+	// 开启 SIP_DEBUG 以排查问题（针对旧系统或备用系统）
+	os.Setenv("SIP_DEBUG", "false")
+
+	sipLogger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+	sip.SetDefaultLogger(sipLogger)
+	sip.SIPDebug = false
+	// 绕过 sipgo 底层硬编码的 UDP MTU 限制（默认 1500），
+	// 防止由于包含 APNs/FCM 推送 Token 的超长 Contact URI 导致 UDP 发送直接报错。
+	// 大包会自动在 IP 层被切片(IP Fragmentation)。
+	sip.UDPMTUSize = 65535
 	// Parse flags
 	var configPath string
 	var backendOnly bool
@@ -103,6 +121,113 @@ func main() {
 		pool.SetNotifier(notifyMgr)
 	}
 
+	proxyMgr := proxyserver.NewManager()
+	logger.Info("代理实例管理器已初始化")
+
+	var (
+		sipMu        sync.Mutex
+		sipRegistrar *sipgw.Registrar
+	)
+
+	reloadVoiceGateway := func(vg config.VoiceGatewayConfig) error {
+		sipMu.Lock()
+		defer sipMu.Unlock()
+
+		if sipRegistrar != nil {
+			pool.SetSIPRegistrar(nil)
+			if err := sipRegistrar.Stop(); err != nil {
+				logger.Warn("停止旧 Registrar 时出错", "err", err)
+			}
+			sipRegistrar = nil
+		}
+
+		if strings.TrimSpace(vg.SIP.Listen) == "" {
+			logger.Info("SIP 语音网关已停用")
+			return nil
+		}
+
+		sipgwCfg := sipgw.Config{
+			Enabled: true,
+			SIP: sipgw.SIPConfig{
+				Listen:     strings.TrimSpace(vg.SIP.Listen),
+				Transport:  strings.TrimSpace(vg.SIP.Transport),
+				Realm:      strings.TrimSpace(vg.SIP.Realm),
+				ExternalIP: strings.TrimSpace(vg.SIP.ExternalIP),
+			},
+			Media: sipgw.MediaConfig{
+				RTPPortMin: vg.Media.RTPPortMin,
+				RTPPortMax: vg.Media.RTPPortMax,
+				Codecs:     vg.Media.Codecs,
+			},
+			LinphonePush: sipgw.LinphonePushConfig{
+				LinphoneUser:     vg.LinphonePush.LinphoneUser,
+				LinphonePassword: vg.LinphonePush.LinphonePassword,
+			},
+		}
+		for _, u := range vg.Users {
+			sipgwCfg.Users = append(sipgwCfg.Users, sipgw.UserConfig{
+				Username:    u.Username,
+				Password:    u.Password,
+				DisplayName: u.DisplayName,
+				DeviceID:    u.DeviceID,
+			})
+		}
+		if sipgwCfg.SIP.Transport == "" {
+			sipgwCfg.SIP.Transport = "udp"
+		}
+		if sipgwCfg.SIP.Realm == "" {
+			sipgwCfg.SIP.Realm = "vohive.local"
+		}
+		if sipgwCfg.Media.RTPPortMin == 0 {
+			sipgwCfg.Media.RTPPortMin = 10000
+		}
+		if sipgwCfg.Media.RTPPortMax == 0 {
+			sipgwCfg.Media.RTPPortMax = 20000
+		}
+
+		reg, err := sipgw.NewRegistrar(sipgwCfg)
+		if err != nil {
+			return err
+		}
+		reg.SetOnInvite(func(deviceID string, req *sip.Request, tx sip.ServerTransaction) {
+			if w := pool.GetWorker(deviceID); w != nil && w.CSCallMgr != nil {
+				w.CSCallMgr.HandleOutboundInvite(deviceID, req, tx)
+			} else {
+				logger.Error("Service Unavailable - No Call Manager")
+				tx.Respond(sip.NewResponseFromRequest(req, 503, "Service Unavailable - No Call Manager", nil))
+			}
+		})
+		reg.SetOnCancel(func(deviceID string, req *sip.Request, tx sip.ServerTransaction) {
+			callID := req.CallID().Value()
+			if w := pool.GetWorker(deviceID); w != nil && w.CSCallMgr != nil && w.CSCallMgr.HasCall(callID) {
+				w.CSCallMgr.HandleClientCancel(callID)
+				tx.Respond(sip.NewResponseFromRequest(req, 200, "OK", nil))
+				return
+			}
+			tx.Respond(sip.NewResponseFromRequest(req, 481, "Call/Transaction Does Not Exist", nil))
+		})
+		reg.SetOnBye(func(deviceID string, req *sip.Request, tx sip.ServerTransaction) {
+			callID := req.CallID().Value()
+			if w := pool.GetWorker(deviceID); w != nil && w.CSCallMgr != nil && w.CSCallMgr.HasCall(callID) {
+				w.CSCallMgr.HandleClientBye(callID)
+				return
+			}
+		})
+
+		if err := reg.Start(context.Background()); err != nil {
+			return err
+		}
+		sipRegistrar = reg
+		pool.SetSIPRegistrar(reg)
+		logger.Info("软电话 Registrar 已启动", "listen", sipgwCfg.SIP.Listen, "users", len(sipgwCfg.Users))
+		return nil
+	}
+
+	if cfg.VoiceGateway.SIP.Listen != "" {
+		if err := reloadVoiceGateway(cfg.VoiceGateway); err != nil {
+			logger.Error("Registrar 启动失败", "err", err)
+		}
+	}
 
 	_ = pool.StartAll()
 
@@ -117,7 +242,23 @@ func main() {
 		staticFS = http.FS(distFS)
 	}
 
-	apiServer := api.New(cfg, pool, staticFS, notifyMgr, configPath)
+	apiServer := api.New(cfg, pool, staticFS, proxyMgr, notifyMgr, configPath)
+	apiServer.SetVoiceGatewayReloader(reloadVoiceGateway)
+
+	syncProxyConfigs := func(reason, deviceID string) {
+		if err := apiServer.SyncProxyConfigs(); err != nil {
+			logger.Warn("同步代理配置失败", "reason", reason, "device_id", deviceID, "err", err)
+			return
+		}
+		logger.Debug("代理配置已同步", "reason", reason, "device_id", deviceID)
+	}
+	pool.OnDataConnected(func(deviceID string) {
+		syncProxyConfigs("qmi_data_connected", deviceID)
+	})
+	go func() {
+		time.Sleep(1500 * time.Millisecond)
+		syncProxyConfigs("startup", "")
+	}()
 
 	apiErrCh := make(chan error, 1)
 	go func() {
@@ -154,6 +295,19 @@ func main() {
 			notifyMgr.Close()
 		}
 
+		if err := proxyMgr.Shutdown(shutdownCtx); err != nil {
+			logger.Error("关闭代理实例时出错", "err", err)
+		}
+
+		sipMu.Lock()
+		regToStop := sipRegistrar
+		sipRegistrar = nil
+		sipMu.Unlock()
+		if regToStop != nil {
+			if err := regToStop.Stop(); err != nil {
+				logger.Error("关闭 Registrar 时出错", "err", err)
+			}
+		}
 
 		if err := pool.Shutdown(); err != nil {
 			logger.Error("关闭工作器池时出错", "err", err)

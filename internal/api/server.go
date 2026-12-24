@@ -19,10 +19,12 @@ import (
 	"time"
 
 	"github.com/openvohive/openvohive/internal/config"
+	"github.com/openvohive/openvohive/internal/data/repo"
 	"github.com/openvohive/openvohive/internal/db"
 	"github.com/openvohive/openvohive/internal/device"
 	"github.com/openvohive/openvohive/internal/global"
 	"github.com/openvohive/openvohive/internal/notify"
+	proxyserver "github.com/openvohive/openvohive/internal/proxy/server"
 	"github.com/openvohive/openvohive/pkg/smscodec"
 
 	"github.com/openvohive/openvohive/pkg/logger"
@@ -52,6 +54,12 @@ type Server struct {
 	configPath string              // 配置文件路径
 	notifyMgr  *notify.Manager
 
+	proxyMgr    *proxyserver.Manager
+	proxyRepo   repo.ProxyInstanceRepository
+	proxySyncMu sync.Mutex
+
+	voiceGWReloadFn func(config.VoiceGatewayConfig) error
+
 	httpSrvMu sync.Mutex
 	httpSrv   *http.Server
 
@@ -62,7 +70,7 @@ type Server struct {
 }
 
 // New 创建一个新的 API 服务器实例
-func New(cfg *config.Config, pool *device.Pool, fs http.FileSystem, notifyMgr *notify.Manager, configPath string) *Server {
+func New(cfg *config.Config, pool *device.Pool, fs http.FileSystem, proxyMgr *proxyserver.Manager, notifyMgr *notify.Manager, configPath string) *Server {
 	if !cfg.Server.Debug {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -77,11 +85,18 @@ func New(cfg *config.Config, pool *device.Pool, fs http.FileSystem, notifyMgr *n
 		fs:            fs,
 		configPath:    configPath,
 		notifyMgr:     notifyMgr,
+		proxyMgr:      proxyMgr,
+		proxyRepo:     repo.NewDBRepo(),
 		loginAttempts: make(map[string]loginAttempt),
 		shutdownCh:    make(chan struct{}),
 	}
 
 	return s
+}
+
+// SetVoiceGatewayReloader 注册 SIP 语音网关配置热重载回调
+func (s *Server) SetVoiceGatewayReloader(fn func(config.VoiceGatewayConfig) error) {
+	s.voiceGWReloadFn = fn
 }
 
 // checkPassword 验证密码，支持 bcrypt 哈希和明文（向后兼容）
@@ -210,8 +225,10 @@ func (s *Server) newRouter() *gin.Engine {
 		api.PUT("/settings/notifications", s.handleUpdateNotificationSettings) // 更新通知设置
 		api.POST("/settings/notifications/webhook/test", s.handleTestWebhookNotification)
 		api.POST("/settings/notifications/email/test", s.handleTestEmailNotification)
-		api.POST("/settings/password", s.handleChangePassword) // 修改登录密码
-		api.GET("/system/info", s.handleSystemInfo)            // 获取系统运行与版本信息
+		api.GET("/settings/voice-gateway", s.handleGetVoiceGatewaySettings)    // 获取 SIP 语音网关设置
+		api.PUT("/settings/voice-gateway", s.handleUpdateVoiceGatewaySettings) // 更新 SIP 语音网关设置
+		api.POST("/settings/password", s.handleChangePassword)                 // 修改登录密码
+		api.GET("/system/info", s.handleSystemInfo)                            // 获取系统运行与版本信息
 
 		api.GET("/devices", s.handleDeviceMgmtList)                                            // 获取设备列表（管理页用）
 		api.POST("/devices", s.handleDeviceMgmtAddDevice)                                      // 添加新设备
@@ -240,6 +257,14 @@ func (s *Server) newRouter() *gin.Engine {
 		api.GET("/devices/:device_id/operator_selection/scan/stream", s.handleDeviceMgmtOperatorScanStream) // SSE 扫描运营商
 		api.GET("/devices/:device_id/operator_selection", s.handleDeviceMgmtGetOperatorSelection)           // 获取当前选网配置
 		api.POST("/devices/:device_id/operator_selection", s.handleDeviceMgmtSetOperatorSelection)          // 锁定运营商或恢复自动
+
+		// ===== 代理管理 =====
+		api.GET("/proxy-instances/overview", s.handleProxyOverview)                             // 获取代理实例概览
+		api.PUT("/proxy-instances/config", s.handleProxyUpdateConfig)                           // 保存代理配置
+		api.GET("/proxy-instances/:instance_id", s.handleProxyInstanceGet)                      // 获取单个代理实例
+		api.POST("/proxy-instances/:instance_id/actions/start", s.handleProxyInstanceStart)     // 启动代理实例
+		api.POST("/proxy-instances/:instance_id/actions/stop", s.handleProxyInstanceStop)       // 停止代理实例
+		api.POST("/proxy-instances/:instance_id/actions/restart", s.handleProxyInstanceRestart) // 重启代理实例
 
 		// ===== eSIM =====
 		api.GET("/devices/:device_id/esim", s.handleEsimGetOverview) // 获取 eSIM 总览
