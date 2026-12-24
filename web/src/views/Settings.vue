@@ -12,83 +12,12 @@ import {
   Alert24Regular,
   Add20Regular,
   Delete20Regular,
-  DocumentText24Regular,
-  Call24Regular,
-  ArrowSync24Regular
+  DocumentText24Regular
 } from '@vicons/fluent'
 
 const settingsStore = useSettingsStore()
-const {
-  systemInfo,
-  loadingNotifications,
-  savingNotifications,
-  testingWebhook,
-  testingEmail,
-  changingPassword,
-  passwordForm,
-  telegramForm,
-  webhookSettings,
-  emailForm,
-  voiceGatewayForm,
-  voiceGatewayRunning,
-  voiceGatewayRegistrations,
-  voiceGatewayDevices,
-  loadingVoiceGateway,
-  savingVoiceGateway
-} = storeToRefs(settingsStore)
+const { systemInfo, loadingNotifications, savingNotifications, testingWebhook, testingEmail, changingPassword, passwordForm, telegramForm, webhookSettings, emailForm } = storeToRefs(settingsStore)
 const activeNotifyTab = ref('telegram')
-
-const SIP_CODEC_OPTIONS = ['PCMU/8000', 'PCMA/8000']
-const SIP_TRANSPORT_OPTIONS = [
-  { label: 'UDP (推荐)', value: 'udp' },
-  { label: 'TCP', value: 'tcp' },
-  { label: 'TLS', value: 'tls' }
-]
-
-const sipRegistrationMap = computed(() => {
-  const m: Record<string, typeof voiceGatewayRegistrations.value[number]> = {}
-  for (const reg of voiceGatewayRegistrations.value) {
-    m[reg.username] = reg
-  }
-  return m
-})
-
-async function loadVoiceGateway() {
-  const result = await settingsStore.fetchVoiceGateway()
-  if (!result.ok) {
-    ElMessage.error(result.error.message || 'SIP 语音网关配置加载失败')
-  }
-}
-
-async function saveVoiceGateway() {
-  try {
-    const result = await settingsStore.saveVoiceGatewayFromForm()
-    if (!result.ok) throw new Error(result.error.message || 'SIP 配置保存失败')
-    if (result.data.applied === false && result.data.warning) {
-      ElMessage.warning(result.data.warning)
-    } else {
-      ElMessage.success('SIP 语音网关配置已保存并热重载')
-    }
-    await loadVoiceGateway()
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : 'SIP 配置保存失败')
-  }
-}
-
-function addSipUser() {
-  const nextExt = 1001 + voiceGatewayForm.value.users.length
-  const defaultDev = voiceGatewayDevices.value[0]?.id || ''
-  voiceGatewayForm.value.users.push({
-    username: String(nextExt),
-    password: '',
-    display_name: defaultDev ? (voiceGatewayDevices.value.find(d => d.id === defaultDev)?.name || `分机 ${nextExt}`) : `分机 ${nextExt}`,
-    device_id: defaultDev
-  })
-}
-
-function removeSipUser(index: number) {
-  voiceGatewayForm.value.users.splice(index, 1)
-}
 
 
 
@@ -281,7 +210,6 @@ watch(() => emailForm.value.smtp_port, (newPort) => {
 
 onMounted(() => {
   loadNotifications()
-  loadVoiceGateway()
   loadSystemInfo()
 })
 
@@ -623,146 +551,6 @@ onBeforeUnmount(() => {
                 </div>
               </el-tab-pane>
             </el-tabs>
-         </div>
-      </div>
-
-      <!-- SIP Voice Gateway Card -->
-      <div class="ui-card p-8 relative overflow-hidden group lg:col-span-2">
-         <div class="absolute top-0 right-0 w-40 h-40 bg-emerald-500/5 rounded-bl-full -mr-10 -mt-10 transition-transform group-hover:scale-110"></div>
-
-         <div class="flex flex-wrap items-center justify-between gap-4 mb-6 relative z-10">
-            <div class="flex items-center gap-3">
-               <div class="w-12 h-12 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center text-emerald-600 dark:text-emerald-400">
-                  <el-icon size="24"><Call24Regular /></el-icon>
-               </div>
-               <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="text-lg font-bold text-gray-800 dark:text-gray-100">SIP 语音网关</h3>
-                    <el-tag size="small" :type="voiceGatewayRunning ? 'success' : 'info'">
-                      {{ voiceGatewayRunning ? `运行中 · ${voiceGatewayRegistrations.length} 在线` : '已停用' }}
-                    </el-tag>
-                  </div>
-                  <p class="text-xs text-gray-500">内置 SIP Registrar 与 CS 域语音桥接，支持 Linphone 等软电话通过模组 USB 音频接打电话</p>
-               </div>
-            </div>
-
-            <div class="flex items-center gap-2">
-               <el-button size="default" :loading="loadingVoiceGateway" @click="loadVoiceGateway">
-                 <el-icon class="mr-1"><ArrowSync24Regular /></el-icon>
-                 刷新
-               </el-button>
-               <el-button type="primary" :loading="savingVoiceGateway" @click="saveVoiceGateway" class="!border-0">
-                 <el-icon class="mr-1"><Save24Regular /></el-icon>
-                 保存并应用
-               </el-button>
-            </div>
-         </div>
-
-         <div class="space-y-6 relative z-10" v-loading="loadingVoiceGateway">
-            <div class="ui-panel-muted p-4 rounded-xl flex items-center justify-between">
-              <div>
-                <div class="text-sm font-bold text-gray-800 dark:text-gray-100">启用 SIP 语音网关</div>
-                <div class="text-xs text-gray-500">开启后监听 SIP 端口，并将已识别 USB 音频（UAC）的模组桥接到对应分机</div>
-              </div>
-              <el-switch v-model="voiceGatewayForm.enabled" />
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">监听地址 (Listen)</label>
-                <el-input v-model="voiceGatewayForm.listen" :disabled="!voiceGatewayForm.enabled" placeholder="0.0.0.0:5060" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">传输协议</label>
-                <el-select v-model="voiceGatewayForm.transport" :disabled="!voiceGatewayForm.enabled" class="w-full">
-                  <el-option v-for="opt in SIP_TRANSPORT_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
-                </el-select>
-              </div>
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">认证域 (Realm)</label>
-                <el-input v-model="voiceGatewayForm.realm" :disabled="!voiceGatewayForm.enabled" placeholder="vohive.local" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">对外 IP (External IP)</label>
-                <el-input v-model="voiceGatewayForm.external_ip" :disabled="!voiceGatewayForm.enabled" placeholder="例如 10.145.5.108" />
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">RTP 起始端口</label>
-                <el-input-number v-model="voiceGatewayForm.rtp_port_min" :min="1024" :max="65534" :disabled="!voiceGatewayForm.enabled" class="!w-full" controls-position="right" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">RTP 结束端口</label>
-                <el-input-number v-model="voiceGatewayForm.rtp_port_max" :min="1025" :max="65535" :disabled="!voiceGatewayForm.enabled" class="!w-full" controls-position="right" />
-              </div>
-              <div class="space-y-1">
-                <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">音频编码 (Codecs)</label>
-                <el-select v-model="voiceGatewayForm.codecs" :disabled="!voiceGatewayForm.enabled" multiple filterable allow-create default-first-option class="w-full" placeholder="PCMU/8000">
-                  <el-option v-for="c in SIP_CODEC_OPTIONS" :key="c" :label="c" :value="c" />
-                </el-select>
-              </div>
-            </div>
-
-            <div class="space-y-3">
-              <div class="flex items-center justify-between">
-                <div>
-                  <label class="text-xs font-bold text-gray-500 uppercase tracking-wider">SIP 分机账号</label>
-                  <div class="text-[11px] text-gray-400">每个分机绑定一个模组设备，软电话使用「用户名 + 密码 + 监听 IP:端口」注册</div>
-                </div>
-                <el-button size="small" type="primary" plain :disabled="!voiceGatewayForm.enabled" @click="addSipUser">
-                  <el-icon><Add20Regular /></el-icon>
-                  <span class="ml-1">添加分机</span>
-                </el-button>
-              </div>
-
-              <div v-if="voiceGatewayForm.users.length === 0" class="text-xs text-gray-400 py-4 border border-dashed border-gray-200 dark:border-white/10 rounded-lg text-center bg-gray-50/30 dark:bg-white/5">
-                尚未配置 SIP 分机，点击右侧「添加分机」创建。
-              </div>
-
-              <div v-for="(user, idx) in voiceGatewayForm.users" :key="idx" class="ui-panel-muted p-4 rounded-xl space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" :class="sipRegistrationMap[user.username] ? 'bg-green-500' : 'bg-gray-300'" />
-                    <span class="text-sm font-bold text-gray-800 dark:text-gray-100 truncate">分机 {{ user.username || `#${idx + 1}` }}</span>
-                    <el-tag v-if="sipRegistrationMap[user.username]" size="small" type="success">
-                      已注册 · {{ sipRegistrationMap[user.username].user_agent || sipRegistrationMap[user.username].contact_uri }}
-                    </el-tag>
-                    <el-tag v-else size="small" type="info">离线</el-tag>
-                  </div>
-                  <el-button size="small" type="danger" plain :disabled="!voiceGatewayForm.enabled" @click="removeSipUser(idx)">
-                    <el-icon><Delete20Regular /></el-icon>
-                  </el-button>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div class="space-y-1">
-                    <label class="text-[11px] font-bold text-gray-500">用户名 (分机号)</label>
-                    <el-input v-model="user.username" :disabled="!voiceGatewayForm.enabled" placeholder="例如 1001" />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] font-bold text-gray-500">密码</label>
-                    <el-input v-model="user.password" :disabled="!voiceGatewayForm.enabled" type="password" show-password placeholder="SIP 注册密码" />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] font-bold text-gray-500">显示名称</label>
-                    <el-input v-model="user.display_name" :disabled="!voiceGatewayForm.enabled" placeholder="例如 Quectel-EC20F" />
-                  </div>
-                  <div class="space-y-1">
-                    <label class="text-[11px] font-bold text-gray-500">绑定模组设备</label>
-                    <el-select v-model="user.device_id" :disabled="!voiceGatewayForm.enabled" filterable allow-create class="w-full" placeholder="选择模组">
-                      <el-option
-                        v-for="dev in voiceGatewayDevices"
-                        :key="dev.id"
-                        :label="dev.audio_device ? `${dev.name} (${dev.id} · ${dev.audio_device})` : `${dev.name} (${dev.id} · 无声卡)`"
-                        :value="dev.id"
-                      />
-                    </el-select>
-                  </div>
-                </div>
-              </div>
-            </div>
          </div>
       </div>
     </div>
