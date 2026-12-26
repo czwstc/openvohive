@@ -74,6 +74,9 @@ func (c *QMIController) Start(ctx context.Context) error {
 	c.ensureUSBAudio()
 	return c.source.OnVoiceCallStatus(func(info *qmi.VoiceAllCallInfo) {
 		for _, event := range qmiVoiceEvents(info) {
+			if event.Type == EventIncoming {
+				logger.Info("CSCall(QMI): 收到蜂窝来电事件", "call_id", event.CallID, "number", event.Number)
+			}
 			c.emit(event)
 			switch event.Type {
 			case EventConnected:
@@ -208,9 +211,9 @@ func qmiRemoteNumber(info *qmi.VoiceAllCallInfo, callID uint8) string {
 	return "Unknown"
 }
 
-// qmiDirection 映射 QMI 呼叫方向为 "in" (来电) 或 "out" (去电)
+// qmiDirection 映射 QMI 呼叫方向为 "in" (MT=0x02 来电) 或 "out" (MO=0x01 去电)
 func qmiDirection(dir qmi.VoiceCallDirection) string {
-	if dir == 1 {
+	if dir == 2 {
 		return "in"
 	}
 	return "out"
@@ -231,12 +234,15 @@ func qmiCallState(state qmi.VoiceCallState) CallState {
 }
 
 // qmiCallEventType 将 QMI 的呼叫状态与方向映射转换为系统标准的呼叫事件类型
+// QMI Voice 规范: Direction 0x01=MO(去电), 0x02=MT(来电); State 0x02=INCOMING, 0x07=WAITING, 0x0A=SETUP
 func qmiCallEventType(state qmi.VoiceCallState, direction qmi.VoiceCallDirection) (EventType, bool) {
 	switch uint8(state) {
 	case 0x01, 0x04:
 		return EventDialing, true
-	case 0x02, 0x07, 0x0A:
-		if direction == 1 {
+	case 0x02:
+		return EventIncoming, true
+	case 0x07, 0x0A:
+		if direction == 2 {
 			return EventIncoming, true
 		}
 		return EventRinging, true
