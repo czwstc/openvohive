@@ -205,9 +205,8 @@ func (ab *AudioBridge) Stop() {
 func (ab *AudioBridge) loopCapture() {
 	defer ab.wg.Done()
 
-	// 每次读取 640 字节 PCM (40ms, 320 samples)
-	// 拆成 2 个 RTP 包 (每包 20ms, 160 samples → 160 bytes μ-law payload)
-	pcmBuf := make([]byte, 640)
+	// 每次读取 320 字节 PCM (20ms, 160 samples)，单帧立即封装发送以降低抖动与延迟
+	pcmBuf := make([]byte, 320)
 	loggedCapture := false
 	loggedNonZeroPCM := false
 
@@ -251,26 +250,12 @@ func (ab *AudioBridge) loopCapture() {
 			continue // 尚未获得客户端地址
 		}
 
-		// 拆成 2 个 20ms 帧
-		for frame := 0; frame < 2 && frame*320 < n; frame++ {
-			start := frame * 320
-			end := start + 320
-			if end > n {
-				end = n
-			}
-			pcmFrame := pcmBuf[start:end]
-
-			// PCM → G.711μ
-			ulawPayload := EncodePCMToUlaw(pcmFrame)
-
-			// 构造 RTP 包
-			rtpPacket := ab.buildRTPPacket(ulawPayload)
-			ab.seqNum++
-			ab.timestamp += 160 // 20ms × 8000Hz
-
-			// 发送
-			ab.rtpConn.WriteToUDP(rtpPacket, clientAddr)
-		}
+		// PCM → G.711μ 并立即发送单帧 20ms RTP
+		ulawPayload := EncodePCMToUlaw(pcmBuf[:n])
+		rtpPacket := ab.buildRTPPacket(ulawPayload)
+		ab.seqNum++
+		ab.timestamp += uint32(len(ulawPayload)) // 20ms × 8000Hz = 160
+		ab.rtpConn.WriteToUDP(rtpPacket, clientAddr)
 	}
 }
 
@@ -279,8 +264,9 @@ func (ab *AudioBridge) loopPlayback() {
 	defer ab.wg.Done()
 
 	buf := make([]byte, 1500) // MTU
-	// 上行缓冲区: 凑够 1600 字节 PCM (100ms, 800 samples) 后写入
-	pcmAccum := make([]byte, 0, 1600)
+	// 上行缓冲区: 凑够 640 字节 PCM (40ms, 320 samples) 后写入，平衡低延迟与 ALSA 稳定性
+	const uplinkChunkBytes = 640
+	pcmAccum := make([]byte, 0, uplinkChunkBytes)
 	loggedRxRTP := false
 
 	for {
@@ -345,12 +331,12 @@ func (ab *AudioBridge) loopPlayback() {
 			pcmData := DecodeUlawToPCM(payload)
 			pcmAccum = append(pcmAccum, pcmData...)
 
-			// 凑够 1600 字节 (100ms) 后写入 aplay
-			if len(pcmAccum) >= 1600 {
-				ab.playbackIn.Write(pcmAccum[:1600])
+			// 凑够 640 字节 (40ms) 后写入 aplay
+			if len(pcmAccum) >= uplinkChunkBytes {
+				ab.playbackIn.Write(pcmAccum[:uplinkChunkBytes])
 				// 保留余量
-				remaining := make([]byte, len(pcmAccum)-1600)
-				copy(remaining, pcmAccum[1600:])
+				remaining := make([]byte, len(pcmAccum)-uplinkChunkBytes)
+				copy(remaining, pcmAccum[uplinkChunkBytes:])
 				pcmAccum = remaining
 			}
 		}

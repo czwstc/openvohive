@@ -6,31 +6,32 @@ package cscall
 
 // LinearToUlaw 将 16-bit 线性 PCM 样本转换为 8-bit μ-law
 func LinearToUlaw(sample int16) byte {
-	// μ-law 压缩算法
+	// ITU-T G.711 μ-law 压缩算法 (使用 int32 避免 -32768 取反溢出)
 	const (
-		bias   = 0x84 // 132
-		clip   = 32635
-		maxVal = 0x1FFF
+		bias = 0x84 // 132
+		clip = 32635
 	)
 
-	sign := (sample >> 8) & 0x80
-	if sign != 0 {
-		sample = -sample
+	s := int32(sample)
+	var sign byte
+	if s < 0 {
+		sign = 0x80
+		s = -s
 	}
-	if sample > clip {
-		sample = clip
+	if s > clip {
+		s = clip
 	}
-	sample += bias
+	s += bias
 
 	// 查找指数段
 	exponent := 7
-	for mask := int16(0x4000); (sample&mask) == 0 && exponent > 0; exponent-- {
+	for mask := int32(0x4000); (s&mask) == 0 && exponent > 0; exponent-- {
 		mask >>= 1
 	}
 
 	// 组合尾数 (mantissa)
-	mantissa := (sample >> (exponent + 3)) & 0x0F
-	ulawByte := byte(sign) | byte(exponent<<4) | byte(mantissa)
+	mantissa := byte((s >> (exponent + 3)) & 0x0F)
+	ulawByte := sign | byte(exponent<<4) | mantissa
 
 	return ^ulawByte // 按位取反
 }
@@ -38,17 +39,17 @@ func LinearToUlaw(sample int16) byte {
 // UlawToLinear 将 8-bit μ-law 转换为 16-bit 线性 PCM 样本
 func UlawToLinear(ulaw byte) int16 {
 	ulaw = ^ulaw
-	sign := int16(ulaw & 0x80)
-	exponent := int16((ulaw >> 4) & 0x07)
-	mantissa := int16(ulaw & 0x0F)
+	sign := ulaw & 0x80
+	exponent := uint((ulaw >> 4) & 0x07)
+	mantissa := int32(ulaw & 0x0F)
 
-	sample := (mantissa<<3 + 0x84) << (exponent + 2)
-	sample -= 0x84 << 2 // 去除 bias
+	sample := ((mantissa << 3) + 0x84) << exponent
+	sample -= 0x84 // 去除 bias
 
 	if sign != 0 {
 		sample = -sample
 	}
-	return sample
+	return int16(sample)
 }
 
 // EncodePCMToUlaw 批量将 PCM S16_LE 数据编码为 μ-law

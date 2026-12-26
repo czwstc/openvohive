@@ -5,8 +5,11 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/openvohive/openvohive/pkg/logger"
 	"github.com/openvohive/openvohive/pkg/quectel-qmi/qmi"
+	"go.bug.st/serial"
 )
 
 // qmiVoiceSource 定义 QMI 底层 Voice 服务相关的接口
@@ -21,17 +24,46 @@ type qmiVoiceSource interface {
 // QMIController 实现基于 QMI (Qualcomm MSM Interface) 协议的电路域呼叫控制器
 type QMIController struct {
 	source   qmiVoiceSource // 底层 QMI 语音源接口
+	atPort   string         // 可选 AT 串口路径（纯 QMI 模式下用于确保 AT+QPCMV=1,2 生效）
 	events   chan Event     // 呼叫事件分发通道
 	pcmReady chan bool      // PCM 音频就绪通道
 }
 
 // NewQMIController 创建并初始化一个 QMI 呼叫控制器
 func NewQMIController(source qmiVoiceSource) *QMIController {
+	return NewQMIControllerWithATPort(source, "")
+}
+
+// NewQMIControllerWithATPort 创建并初始化一个 QMI 呼叫控制器，并指定可选 AT 串口用于开启 USB Audio (QPCMV)
+func NewQMIControllerWithATPort(source qmiVoiceSource, atPort string) *QMIController {
 	return &QMIController{
 		source:   source,
+		atPort:   strings.TrimSpace(atPort),
 		events:   make(chan Event, 8),
 		pcmReady: make(chan bool, 8),
 	}
+}
+
+// ensureUSBAudio 在纯 QMI 模式下通过独立 AT 串口临时下发 AT+QPCMV=1,2 确保 USB UAC 语音路由开启
+func (c *QMIController) ensureUSBAudio() {
+	if c.atPort == "" {
+		return
+	}
+	port, err := serial.Open(c.atPort, &serial.Mode{BaudRate: 115200})
+	if err != nil {
+		logger.Warn("CSCall(QMI): 打开 AT 串口配置 QPCMV 失败", "at_port", c.atPort, "err", err)
+		return
+	}
+	defer port.Close()
+	_ = port.SetReadTimeout(400 * time.Millisecond)
+	_, err = port.Write([]byte("AT+QPCMV=1,2\r\n"))
+	if err != nil {
+		logger.Warn("CSCall(QMI): 写入 AT+QPCMV=1,2 失败", "at_port", c.atPort, "err", err)
+		return
+	}
+	buf := make([]byte, 128)
+	n, _ := port.Read(buf)
+	logger.Info("CSCall(QMI): 已确认开启 USB Audio (AT+QPCMV=1,2)", "at_port", c.atPort, "resp", strings.TrimSpace(string(buf[:n])))
 }
 
 // Start 启动 QMI 呼叫控制器，注册 QMI Voice 呼叫状态监听，并根据连接挂断状态自动触发 PCM 状态切换
@@ -39,6 +71,7 @@ func (c *QMIController) Start(ctx context.Context) error {
 	if c.source == nil {
 		return errors.New("qmi voice source is nil")
 	}
+	c.ensureUSBAudio()
 	return c.source.OnVoiceCallStatus(func(info *qmi.VoiceAllCallInfo) {
 		for _, event := range qmiVoiceEvents(info) {
 			c.emit(event)
@@ -57,6 +90,7 @@ func (c *QMIController) Stop() {}
 
 // Dial 发起一个新的 QMI 外呼呼叫，返回呼叫的引用信息
 func (c *QMIController) Dial(ctx context.Context, number string) (CallRef, error) {
+	c.ensureUSBAudio()
 	id, err := c.source.VOICEDialCall(ctx, number)
 	if err != nil {
 		return CallRef{}, err
@@ -66,6 +100,7 @@ func (c *QMIController) Dial(ctx context.Context, number string) (CallRef, error
 
 // Answer 接听指定的 QMI 来电呼叫
 func (c *QMIController) Answer(ctx context.Context, callID string) error {
+	c.ensureUSBAudio()
 	id, err := parseQMICallID(callID)
 	if err != nil {
 		return err
